@@ -28,7 +28,9 @@ Steam Workshop link: https://steamcommunity.com/sharedfiles/filedetails/?id=2977
 16 = weapons\
 32 = ragdolls\
 64 = props\
-128 = other
+128 = *unused*\
+256 = brushes\
+512 = other
 
 `clhr_nofirebulletsincallback 0` : prevent bullets from being fired inside the callbacks of client-registered hits
 (you may enable this if client-registered hits are causing some weirdness with certain implementations of bullet penetration)

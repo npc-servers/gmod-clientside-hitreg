@@ -107,6 +107,8 @@ local function s2s()
 	end
 end
 
+-- this is an extremely hacky workaround but rubat doesn't want to implement this for some reason:
+-- https://github.com/Facepunch/garrysmod-requests/issues/2382
 hook.Add("SetupMove", "CLHR_SendToServer", s2s)
 hook.Add("StartCommand", "CLHR_SendToServer", s2s)
 hook.Add("CreateMove", "CLHR_SendToServer", s2s)

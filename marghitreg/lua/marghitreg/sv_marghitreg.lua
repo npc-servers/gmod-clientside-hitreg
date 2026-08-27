@@ -64,11 +64,25 @@ local function printshot(msg, ply, vic, info)
 	))
 end
 
+local function get_takedmg(e)
+	return CLHR.GetVar(e, "clhr_takedamage")
+		or CLHR.SetVar(e, "clhr_takedamage", e:GetInternalVariable("m_takedamage"))
+end
+
+local function is_combatant(e)
+	local m = CLHR.GetVar(e, "clhr_combatant")
+	if m ~= nil then
+		return m
+	end
+	m = e:GetInternalVariable("m_flNextAttack") ~= nil
+	return CLHR.SetVar(e, "clhr_combatant", m)
+end
+
 local function isfrozenphys(e)
-	if e:GetNoDraw() or e:GetInternalVariable("m_takedamage") == 0 then
+	if e:GetNoDraw() or get_takedmg(e) == 0 then
 		-- ignore invisible and invincible stuff
 		return true
-	elseif e:GetInternalVariable"m_flNextAttack" == nil then
+	elseif not is_combatant(e) then
 		-- no m_flNextAttack means it's not based on CBaseCombatCharacter
 		local phys = e:GetPhysicsObject()
 
@@ -92,7 +106,7 @@ local function isdead(e)
 		end
 	elseif e:Health() <= 0
 		-- some stuff don't take damage but still have damage events
-		and e:GetInternalVariable("m_takedamage") == 2
+		and get_takedmg(e) == 2
 	then
 		return true
 	end
@@ -123,13 +137,13 @@ local function calctolerance(e, hbox, set, bone)
 			or hitgroup == HITGROUP_LEFTARM
 			or hitgroup == HITGROUP_RIGHTARM
 		then
-			if crt < (e.CLHR_TTTRadioGestureTime or 0) then
+			if crt < (CLHR.GetVar(e, "clhr_TTTRadioGestureTime") or 0) then
 				-- ttt radio gestures are clientside for some reason
 				return 64
 			end
 		end
 
-		if crt < (e.CLHR_AirDuckTime or 0) then
+		if crt < (CLHR.GetVar(e, "clhr_AirDuckTime") or 0) then
 			return 36
 		end
 	end
@@ -174,7 +188,17 @@ local function validate(ply, whit, lc)
 		return
 	end
 
-	local tbl = shotinfo.targets[vic]
+	local tbl = shotinfo.targets
+
+	if not tbl then
+		if clhr_printshots:GetBool() then
+			printshot("Fail: Target candidates table missing", ply, vic, info)
+		end
+
+		return
+	end
+
+	tbl = shotinfo.targets[vic]
 
 	if not tbl then
 		if clhr_printshots:GetBool() then
@@ -600,6 +624,8 @@ local function validate(ply, whit, lc)
 	return dolagcomp, shotinfo
 end
 
+local clhr_targetbits = GetConVar("clhr_targetbits")
+
 local function getpossibletargets(ply, start, dir)
 	local out = {}
 
@@ -607,12 +633,20 @@ local function getpossibletargets(ply, start, dir)
 
 	local supertol = clhr_supertolerant:GetBool() or clhr_subtick:GetBool()
 
-	for _, v in ipairs(ents.FindInPVS(ply)) do
+	local targetbits = clhr_targetbits:GetInt()
+
+	local entsinpvs = CLHR.GetVar(ply, "clhr_EntsInPVS")
+
+	if not entsinpvs then
+		entsinpvs = CLHR.SetVar(ply, "clhr_EntsInPVS", ents.FindInPVS(start))
+	end
+
+	for _, v in ipairs(entsinpvs) do
 		if v == ply
+			or bit.band(targetbits, CLHR.GetTargetBit(v)) == 0
 			or not v:IsSolid()
-			or isfrozenphys(v)
-			or not CLHR.PassesTargetBits(v)
 			or bit.band(v:GetSolidFlags(), FSOLID_NOT_SOLID) ~= 0
+			or isfrozenphys(v)
 		then
 			goto cont
 		end
@@ -620,6 +654,9 @@ local function getpossibletargets(ply, start, dir)
 		if isdead(v) then
 			goto cont
 		end
+
+		-- todo: figure out why the code above this line within this block disproportionately
+		-- affects server perf than everything else below
 
 		local wspos = v:WorldSpaceCenter()
 
@@ -716,7 +753,7 @@ local function setwanthit(ply, info, shots, vic, hbox, norm, normdist, subtick)
 
 	info[shots] = nil
 
-	local whit = ply.CLHR_ClientWantsHit
+	local whit = CLHR.GetVar(ply, "clhr_ClientWantsHit")
 
 	local count = whit and whit.count or 0
 
@@ -728,7 +765,7 @@ local function setwanthit(ply, info, shots, vic, hbox, norm, normdist, subtick)
 		return
 	end
 
-	ply.CLHR_ClientWantsHit = {
+	CLHR.SetVar(ply, "clhr_ClientWantsHit", {
 		tick = engine.TickCount(),
 		info = info,
 		shotinfo = shotinfo,
@@ -736,10 +773,10 @@ local function setwanthit(ply, info, shots, vic, hbox, norm, normdist, subtick)
 		hbox = hbox,
 		norm = norm,
 		normdist = normdist,
-		nxt = ply.CLHR_ClientWantsHit,
+		nxt = whit,
 		count = count + 1,
 		subtick = subtick,
-	}
+	})
 end
 
 local function callback(ply, trace, dmginfo, info)
@@ -773,8 +810,8 @@ local function callback(ply, trace, dmginfo, info)
 
 	if trace.HitNonWorld
 		and bit.band(trace.Contents, CONTENTS_HITBOX) ~= 0
+		and CLHR.PassesTargetBits(trace.Entity)
 		and not isfrozenphys(trace.Entity)
-		--and CLHR.PassesTargetBits(trace.Entity)
 		or ply ~= GetPredictionPlayer()
 	then
 		return
@@ -786,9 +823,9 @@ local function callback(ply, trace, dmginfo, info)
 
 	shotinfo.origvic = trace.Entity
 
-	shotinfo.targets = getpossibletargets(ply, trace.StartPos, trace.Normal)
-
 	shotinfo.origtrace = trace
+
+	shotinfo.targets = getpossibletargets(ply, trace.StartPos, trace.Normal)
 
 	shotinfo.trace = {}
 
@@ -818,7 +855,7 @@ local function callback(ply, trace, dmginfo, info)
 		shotinfo.dmginfo.SetDamage = 0
 	end
 
-	local ehit, prev = ply.CLHR_EarlyClientHit
+	local ehit, prev = CLHR.GetVar(ply, "clhr_EarlyClientHit")
 
 	while ehit do
 		if ehit.shots == info.shots and ehit.cmd == info.cmd then
@@ -837,7 +874,7 @@ end
 function CLHR.EntityFireBullets(ply, data, wep, fixedshotgun, cmd, lastcmd, tick)
 	local crt = CurTime()
 
-	local info = ply.CLHR_LastBulletInfo
+	local info = CLHR.GetVar(ply, "clhr_LastBulletInfo")
 
 	if fixedshotgun then
 		if info and info.crt == crt and (
@@ -865,7 +902,8 @@ function CLHR.EntityFireBullets(ply, data, wep, fixedshotgun, cmd, lastcmd, tick
 		cmd = cmd,
 		crt = crt,
 		wep = wep,
-		src = data.Src or Vector(),
+		src = data.Src or CLHR.GetVar(ply, "clhr_ShootPos") or ply:GetShootPos(),
+		dir = data.Dir or ply:GetAimVector(),
 		cb = fixedshotgun ~= 2 and data.Callback,
 		distance = data.Distance or 56756,
 		distsqr = data.Distance and data.Distance * data.Distance or 56756 ^ 2,
@@ -876,7 +914,7 @@ function CLHR.EntityFireBullets(ply, data, wep, fixedshotgun, cmd, lastcmd, tick
 		ping = engine.TickCount() - tick,
 	}
 
-	ply.CLHR_LastBulletInfo = info
+	CLHR.SetVar(ply, "clhr_LastBulletInfo", info)
 
 	data.Callback = CLHR.ReplaceCallback(data.Callback, callback, info)
 
@@ -884,27 +922,27 @@ function CLHR.EntityFireBullets(ply, data, wep, fixedshotgun, cmd, lastcmd, tick
 end
 
 hook.Add("PlayerPostThink", "CLHR_PlayerPostThink", function(ply)
-	if ply.CLHR_LastBulletInfo
-		-- if the net message takes longer than 1 tick to arrive then just ignore it
-		and ply.CLHR_LastBulletInfo.crt < CurTime()
-	then
-		ply.CLHR_LastExpiredCommandNumber = ply.CLHR_LastBulletInfo.cmd
+	CLHR.SetVar(ply, "clhr_EntsInPVS", nil)
 
-		ply.CLHR_LastBulletInfo = nil
+	-- if the net message takes longer than 1 tick to arrive then just ignore it
+	if info and info.crt < CurTime() then
+		CLHR.SetVar(ply, "clhr_LastExpiredCmd", info.cmd)
+
+		CLHR.SetVar(ply, "clhr_LastBulletInfo", nil)
 	end
 
-	if ply.CLHR_EarlyClientHit
-		-- if it arrived any earlier than 100 ms then they're probably attempting to exploit
-		and ply.CLHR_EarlyClientHit.crt < CurTime() - 0.1
-	then
-		ply.CLHR_EarlyClientHit = nil
+	local ehit = CLHR.GetVar(ply, "clhr_EarlyClientHit")
+
+	-- if it arrived any earlier than 100 ms then they're probably attempting to exploit
+	if ehit and ehit.crt < CurTime() - 0.1 then
+		CLHR.SetVar(ply, "clhr_EarlyClientHit", nil)
 	end
 end)
 
 net.Receive("CLHR", function(_, ply)
 	local cmd = net.ReadUInt(31)
 
-	local info = ply.CLHR_LastBulletInfo
+	local info = CLHR.GetVar(ply, "clhr_LastBulletInfo")
 
 	local vic, lastidx, lasthbox
 
@@ -934,7 +972,7 @@ net.Receive("CLHR", function(_, ply)
 		end
 
 		if not (info and info[shots] and info.cmd == cmd) then
-			if not info and cmd <= (ply.CLHR_LastExpiredCommandNumber or 0) then
+			if not info and cmd <= (CLHR.GetVar(ply, "clhr_LastExpiredCmd") or 0) then
 				if clhr_printshots:GetBool() then
 					printshot("Fail: Message arrived too late", ply, vic, cmd)
 				end
@@ -942,7 +980,7 @@ net.Receive("CLHR", function(_, ply)
 				goto cont
 			end
 
-			local ehit = ply.CLHR_EarlyClientHit
+			local ehit = CLHR.GetVar(ply, "clhr_EarlyClientHit")
 
 			local count = ehit and ehit.count or 0
 
@@ -954,7 +992,7 @@ net.Receive("CLHR", function(_, ply)
 				goto cont
 			end
 
-			ply.CLHR_EarlyClientHit = {
+			CLHR.SetVar(ply, "clhr_EarlyClientHit", {
 				cmd = cmd,
 				shots = shots,
 				crt = CurTime(),
@@ -965,7 +1003,7 @@ net.Receive("CLHR", function(_, ply)
 				nxt = ehit,
 				count = count + 1,
 				subtick = subtick,
-			}
+			})
 
 			goto cont
 		end
@@ -1106,14 +1144,14 @@ function CLHR.SetupMove(ply, mv)
 	if mv:KeyPressed(IN_DUCK) and not ply:OnGround() then
 		local crt = CurTime()
 
-		ply.CLHR_AirDuckTime = math.Clamp(
+		CLHR.SetVar(ply, "clhr_AirDuckTime", math.Clamp(
 			crt + 0.5, (ply.CLHR_AirDuckTime or 0) + 0.5, crt + 2
-		)
+		))
 	end
 
-	local wanthit = ply.CLHR_ClientWantsHit
+	local wanthit = CLHR.GetVar(ply, "clhr_ClientWantsHit")
 
-	ply.CLHR_ClientWantsHit = nil
+	CLHR.SetVar(ply, "clhr_ClientWantsHit", nil)
 
 	local hit, lagcomp
 
@@ -1241,6 +1279,6 @@ hook.Add("TTTPlayerRadioCommand", "CLHR_TTTPlayerRadioCommand", function(ply, ms
 	local gtime = gesturetimes[msg]
 
 	if gtime then
-		ply.CLHR_TTTRadioGestureTime = CurTime() + gtime
+		CLHR.SetVar(ply, "clhr_TTTRadioGestureTime", CurTime() + gtime)
 	end
 end)

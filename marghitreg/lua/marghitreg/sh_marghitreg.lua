@@ -6,7 +6,7 @@ local clhr_shotguns = CreateConVar(
 )
 local clhr_targetbits = CreateConVar(
 	"clhr_targetbits", "255", FCVAR_ARCHIVE + FCVAR_REPLICATED,
-	"1 = players, 2 = npcs, 4 = nextbots, 8 = vehicles, 16 = weapons, 32 = ragdolls, 64 = props, 128 = other"
+	"1 = players, 2 = npcs, 4 = nextbots, 8 = vehicles, 16 = weapons, 32 = ragdolls, 64 = props, 128 = unused, 256 = brushes, 512 = other"
 )
 local clhr_subtick = CreateConVar(
 	"clhr_subtick", "0", FCVAR_ARCHIVE + FCVAR_REPLICATED,
@@ -33,15 +33,48 @@ local propclasses = {
 }
 
 function CLHR:GetTargetBit()
-	return self:IsPlayer() and 1
-		or self:IsNPC() and 2
-		or self:IsNextBot() and 4
-		or self:IsVehicle() and 8
-		or self:IsWeapon() and 16
-		or self:IsRagdoll() and 32
-		or propclasses[self:GetClass()] and 64
-		or 128
+	return CLHR.GetVar(self, "clhr_TargetBit")
+		or CLHR.SetVar(self, "clhr_TargetBit", self:IsPlayer() and 1
+			or self:IsNPC() and 2
+			or self:IsNextBot() and 4
+			or self:IsVehicle() and 8
+			or self:IsWeapon() and 16
+			or self:IsRagdoll() and 32
+			or propclasses[self:GetClass()] and 64
+			or self:GetBrushPlaneCount() ~= 0 and 256
+			or 512
+		)
 end
+
+local entvars = {}
+
+function CLHR:GetVar(key)
+	local vars = entvars[self]
+
+	if not vars then
+		vars = {}
+		entvars[self] = vars
+	end
+
+	return vars[key]
+end
+
+function CLHR:SetVar(key, val)
+	local vars = entvars[self]
+
+	if not vars then
+		vars = {}
+		entvars[self] = vars
+	end
+
+	vars[key] = val
+
+	return val
+end
+
+hook.Add("EntityRemoved", "CLHR_ClearEntVars", function(e)
+	entvars[e] = nil
+end)
 
 function CLHR.ReplaceCallback(old, new, arg)
 	return old and function(ply, trace, dmginfo)
@@ -138,10 +171,12 @@ CLHR.hookAdd("EntityFireBullets", "CLHR_EntityFireBullets", function(ply, data)
 			CLHR.PreEntityFireBullets(ply, data)
 		end
 
-		if ply.CLHR_FixedShootPos then
+		local fixed_shootpos = CLHR.GetVar(ply, "clhr_ShootPos")
+
+		if fixed_shootpos then
 			-- ValveSoftware/source-sdk-2013#442
 			if ply:Alive() and data.Src == ply:GetShootPos() then
-				data.Src = ply.CLHR_FixedShootPos
+				data.Src = fixed_shootpos
 			end
 		end
 
@@ -157,7 +192,7 @@ CLHR.hookAdd("EntityFireBullets", "CLHR_EntityFireBullets", function(ply, data)
 
 		cmd = ucmd:CommandNumber()
 
-		lastcmd = ply.CLHR_LastShotCommandNumber or 0.1
+		lastcmd = CLHR.GetVar(ply, "clhr_LastShotCmd") or 0.1
 
 		if cmd < lastcmd then
 			--if SERVER then
@@ -167,33 +202,33 @@ CLHR.hookAdd("EntityFireBullets", "CLHR_EntityFireBullets", function(ply, data)
 			goto skip
 		end
 
-		ply.CLHR_LastShotCommandNumber = cmd
+		CLHR.SetVar(ply, "clhr_LastShotCmd", cmd)
 
-		if SERVER and cmd < (ply.CLHR_LastCommandNumber or 0.1) then
+		if SERVER and cmd < (CLHR.GetVar(ply, "clhr_LastCmd") or 0.1) then
 			-- should only happen when a player gets a massive freeze
 			-- like when they change certain graphics settings mid-game
 			goto skip
 		end
 
-		ply.CLHR_LastCommandNumber = cmd
+		CLHR.SetVar(ply, "clhr_LastCmd", cmd)
 
 		tick = ucmd:TickCount()
 
-		if tick < (ply.CLHR_LastTickCount or 0.1) then
+		if tick < (CLHR.GetVar(ply, "clhr_LastTick") or 0.1) then
 			if SERVER then
 				ply:LagCompensation(false) -- trolled
 
 				print((
 					"[CLHR] Player sent a tick count lower than previous %d < %d (%s %s)"
 				):format(
-					tick, ply.CLHR_LastTickCount or 0, ply:SteamID(), ply:Nick()
+					tick, CLHR.GetVar(ply, "clhr_LastTick") or 0, ply:SteamID(), ply:Nick()
 				))
 			end
 
 			goto skip
 		end
 
-		ply.CLHR_LastTickCount = tick
+		CLHR.SetVar(ply, "clhr_LastTick", tick)
 
 		if (data.HullSize or 0) ~= 0 then
 			-- todo: add support for bullets that use hull traces
@@ -267,14 +302,14 @@ hook.Add("StartCommand", "CLHR_StartCommand", function(ply, ucmd)
 
 	local cmd = ucmd:CommandNumber()
 
-	if cmd > (ply.CLHR_LastCommandNumber or 0) then
-		ply.CLHR_LastCommandNumber = cmd
+	if cmd > (CLHR.GetVar(ply, "clhr_LastCmd") or 0) then
+		CLHR.SetVar(ply, "clhr_LastCmd", cmd)
 	end
 
 	local tick = ucmd:TickCount()
 
-	if tick > (ply.CLHR_LastTickCount or 0) then
-		ply.CLHR_LastTickCount = tick
+	if tick > (CLHR.GetVar(ply, "clhr_LastTick") or 0) then
+		CLHR.SetVar(ply, "clhr_LastTick", tick)
 	end
 end)
 
@@ -284,7 +319,7 @@ hook.Add("SetupMove", "CLHR_SetupMove", function(ply, mv, ucmd)
 	end
 
 	if ply:Alive() then
-		ply.CLHR_FixedShootPos = ply:GetShootPos()
+		CLHR.SetVar(ply, "clhr_ShootPos", ply:GetShootPos())
 	end
 
 	if CLHR.SetupMove then

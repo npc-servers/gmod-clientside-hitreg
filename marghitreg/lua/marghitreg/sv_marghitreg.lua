@@ -924,6 +924,8 @@ end
 hook.Add("PlayerPostThink", "CLHR_PlayerPostThink", function(ply)
 	CLHR.SetVar(ply, "clhr_EntsInPVS", nil)
 
+	local info = CLHR.GetVar(ply, "clhr_LastBulletInfo")
+
 	-- if the net message takes longer than 1 tick to arrive then just ignore it
 	if info and info.crt < CurTime() then
 		CLHR.SetVar(ply, "clhr_LastExpiredCmd", info.cmd)

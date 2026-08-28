@@ -12,7 +12,7 @@ Steam Workshop link: https://steamcommunity.com/sharedfiles/filedetails/?id=2977
 #### server cvars:
 `clhr_shotguns 1` : allow shotguns to use clientside hitreg
 
-`clhr_tolerance 8` : hitpos tolerance for lag-compensated entities
+`clhr_tolerance_lc 32` : hitpos tolerance for lag-compensated entities
 
 `clhr_tolerance_nolc 128` : hitpos tolerance for entities that are not lag-compensated
 
@@ -35,7 +35,7 @@ Steam Workshop link: https://steamcommunity.com/sharedfiles/filedetails/?id=2977
 `clhr_nofirebulletsincallback 0` : prevent bullets from being fired inside the callbacks of client-registered hits
 (you may enable this if client-registered hits are causing some weirdness with certain implementations of bullet penetration)
 
-`clhr_subtick 0` : subtick hitreg simulation (very experimental, not recommended)\
+`clhr_subtick 0` : subtick hitreg simulation (experimental)\
 video demonstration: https://youtube.com/watch?v=rCLgx5wj4zk
 
 `clhr_printshots 0` : print attempts at client-registered hits in the console (for debug purposes)

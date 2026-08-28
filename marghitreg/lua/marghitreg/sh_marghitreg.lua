@@ -10,7 +10,7 @@ local clhr_targetbits = CreateConVar(
 )
 local clhr_subtick = CreateConVar(
 	"clhr_subtick", "0", FCVAR_ARCHIVE + FCVAR_REPLICATED,
-	"subtick hitreg simulation (very experimental, not recommended)"
+	"subtick hitreg simulation (experimental)"
 )
 
 local CLHR = CLHR

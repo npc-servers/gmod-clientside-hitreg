@@ -1,7 +1,7 @@
 AddCSLuaFile("cl_marghitreg.lua")
 
-local clhr_tolerance = CreateConVar(
-	"clhr_tolerance", "8", FCVAR_ARCHIVE,
+local clhr_tolerance_lc = CreateConVar(
+	"clhr_tolerance_lc", "32", FCVAR_ARCHIVE,
 	"hitpos tolerance for lag-compensated entities"
 )
 local clhr_tolerance_nolc = CreateConVar(
@@ -64,25 +64,11 @@ local function printshot(msg, ply, vic, info)
 	))
 end
 
-local function get_takedmg(e)
-	return CLHR.GetVar(e, "clhr_takedamage")
-		or CLHR.SetVar(e, "clhr_takedamage", e:GetInternalVariable("m_takedamage"))
-end
-
-local function is_combatant(e)
-	local m = CLHR.GetVar(e, "clhr_combatant")
-	if m ~= nil then
-		return m
-	end
-	m = e:GetInternalVariable("m_flNextAttack") ~= nil
-	return CLHR.SetVar(e, "clhr_combatant", m)
-end
-
 local function isfrozenphys(e)
-	if e:GetNoDraw() or get_takedmg(e) == 0 then
+	if e:GetNoDraw() or e:GetInternalVariable("m_takedamage") == 0 then
 		-- ignore invisible and invincible stuff
 		return true
-	elseif not is_combatant(e) then
+	elseif e:GetInternalVariable("m_flNextAttack") == nil then
 		-- no m_flNextAttack means it's not based on CBaseCombatCharacter
 		local phys = e:GetPhysicsObject()
 
@@ -106,7 +92,7 @@ local function isdead(e)
 		end
 	elseif e:Health() <= 0
 		-- some stuff don't take damage but still have damage events
-		and get_takedmg(e) == 2
+		and e:GetInternalVariable("m_takedamage") == 2
 	then
 		return true
 	end
@@ -137,14 +123,14 @@ local function calctolerance(e, hbox, set, bone)
 			or hitgroup == HITGROUP_LEFTARM
 			or hitgroup == HITGROUP_RIGHTARM
 		then
-			if crt < (CLHR.GetVar(e, "clhr_TTTRadioGestureTime") or 0) then
+			if crt < (e.CLHR_TTTRadioGestureTime or 0) then
 				-- ttt radio gestures are clientside for some reason
 				return 64
 			end
 		end
 
-		if crt < (CLHR.GetVar(e, "clhr_AirDuckTime") or 0) then
-			return 36
+		if crt < (e.CLHR_AirDuckTime or 0) then
+			return 64
 		end
 	end
 
@@ -167,7 +153,7 @@ local tracedata = {
 	output = {},
 }
 
-local function validate(ply, whit, lc)
+local function validate(ply, whit)
 	local info, vic = whit.info, whit.vic
 
 	if not IsValid(vic) then
@@ -188,19 +174,12 @@ local function validate(ply, whit, lc)
 		return
 	end
 
-	local tbl = shotinfo.targets
-
-	if not tbl then
-		if clhr_printshots:GetBool() then
-			printshot("Fail: Target candidates table missing", ply, vic, info)
-		end
-
-		return
-	end
-
-	tbl = shotinfo.targets[vic]
-
-	if not tbl then
+	if vic == ply
+		or not CLHR.PassesTargetBits(vic)
+		or not vic:IsSolid()
+		or bit.band(vic:GetSolidFlags(), FSOLID_NOT_SOLID) ~= 0
+		or isfrozenphys(vic)
+	then
 		if clhr_printshots:GetBool() then
 			printshot("Fail: Bad victim", ply, vic, info)
 		end
@@ -224,33 +203,71 @@ local function validate(ply, whit, lc)
 		return
 	end
 
-	local mdl = vic:GetModel()
+	local set = vic:GetHitboxSet()
 
-	if mdl ~= tbl.mdl then
+	if not set then
 		if clhr_printshots:GetBool() then
-			printshot("Fail: Victim changed model", ply, vic, info)
+			printshot("Fail: Victim has no hitbox set", ply, vic, info)
 		end
 
 		return
+	end
+
+	local hcount = vic:GetHitBoxCount(set)
+
+	if not hcount or hcount == 0 then
+		if clhr_printshots:GetBool() then
+			printshot("Fail: Victim has no hitboxes", ply, vic, info)
+		end
+
+		return
+	end
+
+	local viclagcomp = vic:IsLagCompensated()
+
+	if viclagcomp and not whit.lagcomped_in_validate then
+		-- we're off by 1-tick, but we should lagcomp anyway to be as close as possible
+		ply:LagCompensation(true)
+		whit.lagcomped_in_validate = true
+	end
+
+	if not_supertol and not ply:TestPVS(vic) then
+		if clhr_printshots:GetBool() then
+			printshot("Fail: Victim is not in PVS", ply, vic, info)
+		end
+
+		return
+	end
+
+	local start = shotinfo.trace.StartPos
+	local dir = shotinfo.trace.Normal
+
+	local not_supertol = not clhr_supertolerant:GetBool()
+
+	if not_supertol then
+		local wspos = vic:WorldSpaceCenter()
+
+		if start:DistToSqr(wspos) > math.max(128 ^ 2, vic:GetVelocity():LengthSqr()) then
+			local targetdir = wspos - start
+			targetdir:Normalize()
+
+			if dir:Dot(targetdir) < 0.5 then
+				if clhr_printshots:GetBool() then
+					printshot("Fail: Victim is behind startpos", ply, vic, info)
+				end
+
+				return
+			end
+		end
 	end
 
 	local hbox = whit.hbox
-
-	local pos, ang = tbl.pos[1 + hbox], tbl.ang[1 + hbox]
-
-	if not (pos and ang) then
-		if clhr_printshots:GetBool() then
-			printshot("Fail: Hitbox "..hbox.." is non-solid", ply, vic, info)
-		end
-
-		return
-	end
 
 	local rag = vic:IsRagdoll()
 
 	local vphy = vic:GetMoveType() == MOVETYPE_VPHYSICS and vic:GetSolid() == SOLID_VPHYSICS
 
-	local phys, set, bone, mins, maxs
+	local phys, bone, bpos, bang, mins, maxs
 
 	local vec = whit.normdist and whit.norm * whit.normdist
 
@@ -279,7 +296,15 @@ local function validate(ply, whit, lc)
 			return
 		end
 
-		local pc = CLHR.GetPhysCollides(mdl, rag and hbox + 1 or nil)
+		if bit.band(phys:GetContents(), MASK_SHOT) == 0 then
+			if clhr_printshots:GetBool() then
+				printshot("Fail: Hitbox "..hbox.." is non-solid", ply, vic, info)
+			end
+
+			return
+		end
+
+		local pc = CLHR.GetPhysCollides(vic:GetModel(), rag and hbox + 1 or nil)
 
 		if not pc then
 			if clhr_printshots:GetBool() then
@@ -289,6 +314,8 @@ local function validate(ply, whit, lc)
 			return
 		end
 
+		bpos, bang = phys:GetPos(), phys:GetAngles()
+
 		mins, maxs = phys:GetAABB()
 
 		vec = vec or pc:TraceBox(
@@ -297,16 +324,6 @@ local function validate(ply, whit, lc)
 			), vector_origin, vector_origin, vector_origin
 		)
 	else
-		set = vic:GetHitboxSet()
-
-		if not set then
-			if clhr_printshots:GetBool() then
-				printshot("Fail: No hitbox set", ply, vic, info)
-			end
-
-			return
-		end
-
 		bone = vic:GetHitBoxBone(hbox, set)
 
 		if not bone then
@@ -317,11 +334,29 @@ local function validate(ply, whit, lc)
 			return
 		end
 
+		if bit.band(vic:GetBoneContents(bone), MASK_SHOT) == 0 then
+			if clhr_printshots:GetBool() then
+				printshot("Fail: Hitbox "..hbox.." is non-solid", ply, vic, info)
+			end
+
+			return
+		end
+
 		mins, maxs = vic:GetHitBoxBounds(hbox, set)
 
 		if not (mins and maxs) then
 			if clhr_printshots:GetBool() then
-				printshot("Fail: Hitbox "..hbox.." has no bounds", ply, vic, info)
+				printshot("Fail: Hitbox "..hbox.." bounds not available", ply, vic, info)
+			end
+
+			return
+		end
+
+		bpos, bang = vic:GetBonePosition(bone)
+
+		if not (bpos and bang) then
+			if clhr_printshots:GetBool() then
+				printshot("Fail: Hitbox "..hbox.." position not available", ply, vic, info)
 			end
 
 			return
@@ -332,7 +367,7 @@ local function validate(ply, whit, lc)
 			1000 + sqrt(max(mins:LengthSqr(), maxs:LengthSqr()))
 		)
 
-		vec = vec or util.IntersectRayWithOBB( -- im lazy
+		vec = vec or util.IntersectRayWithOBB(
 			raydelt, -raydelt, vector_origin, angle_zero, mins, maxs
 		)
 	end
@@ -364,8 +399,6 @@ local function validate(ply, whit, lc)
 		vec:Add(mid)
 	end
 
-	local start = shotinfo.trace.StartPos
-
 	if whit.subtick then
 		local vel = ply:GetVelocity()
 
@@ -392,13 +425,11 @@ local function validate(ply, whit, lc)
 		start = util.TraceLine(td).HitPos
 	end
 
-	local hitpos = LocalToWorld(vec, angle_zero, pos, ang)
+	local hitpos = LocalToWorld(vec, angle_zero, bpos, bang)
 
 	local tol, distsqr, lerp
 
-	local viclagcomp = vic:IsLagCompensated()
-
-	if not (clhr_supertolerant:GetBool() or clhr_subtick:GetBool()) then
+	if not_supertol then
 		if start:DistToSqr(hitpos) > info.distsqr then
 			if clhr_printshots:GetBool() then
 				printshot((
@@ -427,31 +458,10 @@ local function validate(ply, whit, lc)
 			end
 		end
 
-		tol = tol and clhr_tolerance:GetFloat() or clhr_tolerance_nolc:GetFloat()
+		tol = tol and clhr_tolerance_lc:GetFloat() or clhr_tolerance_nolc:GetFloat()
 
 		tol = max(tol, calctolerance(vic, hbox, set, bone) or tol)
 	end
-
-	local dolagcomp = viclagcomp
-
-	if dolagcomp and not lc then
-		-- we're off by 1-tick, but we should lagcomp anyway to be as close as possible
-		ply:LagCompensation(true)
-	end
-
-	local bpos, bang
-
-	if phys and not rag then
-		bpos, bang = vic:GetPos(), vic:GetAngles()
-	else
-		bpos, bang = vic:GetBonePosition(bone)
-	end
-
-	if not (bpos and bang) then
-		bpos, bang = pos, ang
-	end
-
-	local endpos = LocalToWorld(vec, angle_zero, bpos, bang)
 
 	if tol then
 		local planehit = util.IntersectRayWithPlane(
@@ -463,7 +473,7 @@ local function validate(ply, whit, lc)
 				printshot("Fail: Hitpos is behind startpos", ply, vic, info)
 			end
 
-			return dolagcomp
+			return
 		end
 
 		distsqr = planehit:DistToSqr(hitpos) -- cylinder check
@@ -477,8 +487,7 @@ local function validate(ply, whit, lc)
 				end
 			end
 
-			-- adjust tolerance based on how far the bone moved since last tick
-			tol = tol + endpos:Distance(hitpos) * (math.Clamp(
+			tol = tol + TICKINTERVAL * vic:GetVelocity():Length() * (math.Clamp(
 				info.ping, 1, TICKRATE * clhr_tolerance_ping:GetFloat() * 0.001
 			) + TICKRATE * max(0.1, lerp))
 
@@ -492,7 +501,7 @@ local function validate(ply, whit, lc)
 					), ply, vic, info)
 				end
 
-				return dolagcomp
+				return
 			end
 		end
 	end
@@ -501,7 +510,7 @@ local function validate(ply, whit, lc)
 
 	td.start = start
 
-	td.endpos = endpos - start
+	td.endpos = hitpos - start
 	td.endpos:Normalize()
 	td.endpos:Mul(info.distance)
 	td.endpos:Add(start)
@@ -556,34 +565,10 @@ local function validate(ply, whit, lc)
 		))
 --]]
 
-		if dolagcomp then
-			ply:LagCompensation(false)
-
-			-- try the trace again with lagcomp disabled
-			-- this is probably unnecessary, i might get rid of this
-
-			dolagcomp = false
-
-			bpos, bang = vic:GetBonePosition(bone)
-
-			if bpos and bang then
-				endpos = LocalToWorld(vec, angle_zero, bpos, bang)
-
-				td.endpos = endpos - start
-				td.endpos:Normalize()
-				td.endpos:Mul(info.distance)
-				td.endpos:Add(start)
-
-				if vic == util.TraceLine(td).Entity then
-					goto skip
-				end
-			end
-		end
-
 		if clhr_printshots:GetBool() then
 			local e = trace.Entity
 			printshot(
-				start:DistToSqr(trace.HitPos) > start:DistToSqr(endpos) and "Fail: Trace missed"
+				start:DistToSqr(trace.HitPos) > start:DistToSqr(hitpos) and "Fail: Trace missed"
 				or trace.HitWorld and "Fail: Trace obstructed by world"
 				or trace.Hit and ("Fail: Trace obstructed by [%d]%s"):format(
 					e:EntIndex(), e:IsPlayer() and e:Nick() or e:GetClass()
@@ -593,7 +578,7 @@ local function validate(ply, whit, lc)
 			)
 		end
 
-		do return dolagcomp end
+		do return end
 
 		::skip::
 	end
@@ -621,131 +606,7 @@ local function validate(ply, whit, lc)
 		) or "Success!", ply, vic, info)
 	end
 
-	return dolagcomp, shotinfo
-end
-
-local clhr_targetbits = GetConVar("clhr_targetbits")
-
-local function getpossibletargets(ply, start, dir)
-	local out = {}
-
-	local ndir = -dir
-
-	local supertol = clhr_supertolerant:GetBool() or clhr_subtick:GetBool()
-
-	local targetbits = clhr_targetbits:GetInt()
-
-	local entsinpvs = CLHR.GetVar(ply, "clhr_EntsInPVS")
-
-	if not entsinpvs then
-		entsinpvs = CLHR.SetVar(ply, "clhr_EntsInPVS", ents.FindInPVS(start))
-	end
-
-	for _, v in ipairs(entsinpvs) do
-		if v == ply
-			or bit.band(targetbits, CLHR.GetTargetBit(v)) == 0
-			or not v:IsSolid()
-			or bit.band(v:GetSolidFlags(), FSOLID_NOT_SOLID) ~= 0
-			or isfrozenphys(v)
-		then
-			goto cont
-		end
-
-		if isdead(v) then
-			goto cont
-		end
-
-		-- todo: figure out why the code above this line within this block disproportionately
-		-- affects server perf than everything else below
-
-		local wspos = v:WorldSpaceCenter()
-
-		local planehit = util.IntersectRayWithPlane(start, dir, wspos, ndir)
-
-		if not planehit then
-			goto cont
-		end
-
-		if not supertol then
-			local tol = max(128, v:BoundingRadius()) -- maybe 128 is too generous
-			tol = v:IsLagCompensated() and tol * tol or tol * tol * 4
-
-			if planehit:DistToSqr(wspos) > tol then -- cylinder check
-				goto cont
-			end
-		end
-
-		local set = v:GetHitboxSet()
-
-		if not set then
-			goto cont
-		end
-
-		local hcount = v:GetHitBoxCount(set)
-
-		if not hcount or hcount == 0 then
-			goto cont
-		end
-
-		local yes
-
-		local tbl = {
-			pos = {},
-			ang = {},
-		}
-
-		if v:IsRagdoll() then
-			for i = 1, v:GetPhysicsObjectCount() do
-				local pos, ang
-
-				local phys = v:GetPhysicsObjectNum(i - 1)
-
-				if IsValid(phys) and bit.band(phys:GetContents(), MASK_SHOT) ~= 0 then
-					yes = true
-
-					pos, ang = phys:GetPos(), phys:GetAngles()
-				else
-					pos, ang = false, false
-				end
-
-				tbl.pos[i], tbl.ang[i] = pos, ang
-			end
-		elseif v:GetMoveType() == MOVETYPE_VPHYSICS and v:GetSolid() == SOLID_VPHYSICS then
-			yes = true
-
-			tbl.pos[1], tbl.ang[1] = v:GetPos(), v:GetAngles()
-		else
-			for i = 1, v:GetHitBoxCount(set) do
-				local pos, ang
-
-				local bone = v:GetHitBoxBone(i - 1, set)
-
-				if bone and bit.band(v:GetBoneContents(bone), MASK_SHOT) ~= 0 then
-					pos, ang = v:GetBonePosition(bone)
-				end
-
-				if pos and ang then
-					yes = true
-				else
-					pos, ang = false, false
-				end
-
-				tbl.pos[i], tbl.ang[i] = pos, ang
-			end
-		end
-
-		if not yes then
-			goto cont -- none of its hitboxes are solid
-		end
-
-		tbl.mdl = v:GetModel()
-
-		out[v] = tbl
-
-		::cont::
-	end
-
-	return out
+	return shotinfo
 end
 
 local function setwanthit(ply, info, shots, vic, hbox, norm, normdist, subtick)
@@ -753,7 +614,7 @@ local function setwanthit(ply, info, shots, vic, hbox, norm, normdist, subtick)
 
 	info[shots] = nil
 
-	local whit = CLHR.GetVar(ply, "clhr_ClientWantsHit")
+	local whit = ply.CLHR_ClientWantsHit
 
 	local count = whit and whit.count or 0
 
@@ -765,7 +626,7 @@ local function setwanthit(ply, info, shots, vic, hbox, norm, normdist, subtick)
 		return
 	end
 
-	CLHR.SetVar(ply, "clhr_ClientWantsHit", {
+	ply.CLHR_ClientWantsHit = {
 		tick = engine.TickCount(),
 		info = info,
 		shotinfo = shotinfo,
@@ -776,7 +637,7 @@ local function setwanthit(ply, info, shots, vic, hbox, norm, normdist, subtick)
 		nxt = whit,
 		count = count + 1,
 		subtick = subtick,
-	})
+	}
 end
 
 local function callback(ply, trace, dmginfo, info)
@@ -825,8 +686,6 @@ local function callback(ply, trace, dmginfo, info)
 
 	shotinfo.origtrace = trace
 
-	shotinfo.targets = getpossibletargets(ply, trace.StartPos, trace.Normal)
-
 	shotinfo.trace = {}
 
 	for k, v in pairs(trace) do
@@ -855,7 +714,7 @@ local function callback(ply, trace, dmginfo, info)
 		shotinfo.dmginfo.SetDamage = 0
 	end
 
-	local ehit, prev = CLHR.GetVar(ply, "clhr_EarlyClientHit")
+	local ehit, prev = ply.CLHR_EarlyClientHit
 
 	while ehit do
 		if ehit.shots == info.shots and ehit.cmd == info.cmd then
@@ -874,7 +733,7 @@ end
 function CLHR.EntityFireBullets(ply, data, wep, fixedshotgun, cmd, lastcmd, tick)
 	local crt = CurTime()
 
-	local info = CLHR.GetVar(ply, "clhr_LastBulletInfo")
+	local info = ply.CLHR_LastBulletInfo
 
 	if fixedshotgun then
 		if info and info.crt == crt and (
@@ -902,7 +761,7 @@ function CLHR.EntityFireBullets(ply, data, wep, fixedshotgun, cmd, lastcmd, tick
 		cmd = cmd,
 		crt = crt,
 		wep = wep,
-		src = data.Src or CLHR.GetVar(ply, "clhr_ShootPos") or ply:GetShootPos(),
+		src = data.Src or ply.CLHR_FixedShootPos or ply:GetShootPos(),
 		dir = data.Dir or ply:GetAimVector(),
 		cb = fixedshotgun ~= 2 and data.Callback,
 		distance = data.Distance or 56756,
@@ -914,7 +773,7 @@ function CLHR.EntityFireBullets(ply, data, wep, fixedshotgun, cmd, lastcmd, tick
 		ping = engine.TickCount() - tick,
 	}
 
-	CLHR.SetVar(ply, "clhr_LastBulletInfo", info)
+	ply.CLHR_LastBulletInfo = info
 
 	data.Callback = CLHR.ReplaceCallback(data.Callback, callback, info)
 
@@ -922,29 +781,27 @@ function CLHR.EntityFireBullets(ply, data, wep, fixedshotgun, cmd, lastcmd, tick
 end
 
 hook.Add("PlayerPostThink", "CLHR_PlayerPostThink", function(ply)
-	CLHR.SetVar(ply, "clhr_EntsInPVS", nil)
-
-	local info = CLHR.GetVar(ply, "clhr_LastBulletInfo")
+	local info = ply.CLHR_LastBulletInfo
 
 	-- if the net message takes longer than 1 tick to arrive then just ignore it
 	if info and info.crt < CurTime() then
-		CLHR.SetVar(ply, "clhr_LastExpiredCmd", info.cmd)
+		ply.CLHR_LastExpiredCmd = info.cmd
 
-		CLHR.SetVar(ply, "clhr_LastBulletInfo", nil)
+		ply.CLHR_LastBulletInfo = nil
 	end
 
-	local ehit = CLHR.GetVar(ply, "clhr_EarlyClientHit")
+	local ehit = ply.CLHR_EarlyClientHit
 
 	-- if it arrived any earlier than 100 ms then they're probably attempting to exploit
 	if ehit and ehit.crt < CurTime() - 0.1 then
-		CLHR.SetVar(ply, "clhr_EarlyClientHit", nil)
+		ply.CLHR_EarlyClientHit = nil
 	end
 end)
 
 net.Receive("CLHR", function(_, ply)
 	local cmd = net.ReadUInt(31)
 
-	local info = CLHR.GetVar(ply, "clhr_LastBulletInfo")
+	local info = ply.CLHR_LastBulletInfo
 
 	local vic, lastidx, lasthbox
 
@@ -974,7 +831,7 @@ net.Receive("CLHR", function(_, ply)
 		end
 
 		if not (info and info[shots] and info.cmd == cmd) then
-			if not info and cmd <= (CLHR.GetVar(ply, "clhr_LastExpiredCmd") or 0) then
+			if not info and cmd <= (ply.CLHR_LastExpiredCmd or 0) then
 				if clhr_printshots:GetBool() then
 					printshot("Fail: Message arrived too late", ply, vic, cmd)
 				end
@@ -982,7 +839,7 @@ net.Receive("CLHR", function(_, ply)
 				goto cont
 			end
 
-			local ehit = CLHR.GetVar(ply, "clhr_EarlyClientHit")
+			local ehit = ply.CLHR_EarlyClientHit
 
 			local count = ehit and ehit.count or 0
 
@@ -994,7 +851,7 @@ net.Receive("CLHR", function(_, ply)
 				goto cont
 			end
 
-			CLHR.SetVar(ply, "clhr_EarlyClientHit", {
+			ply.CLHR_EarlyClientHit = {
 				cmd = cmd,
 				shots = shots,
 				crt = CurTime(),
@@ -1005,7 +862,7 @@ net.Receive("CLHR", function(_, ply)
 				nxt = ehit,
 				count = count + 1,
 				subtick = subtick,
-			})
+			}
 
 			goto cont
 		end
@@ -1146,16 +1003,16 @@ function CLHR.SetupMove(ply, mv)
 	if mv:KeyPressed(IN_DUCK) and not ply:OnGround() then
 		local crt = CurTime()
 
-		CLHR.SetVar(ply, "clhr_AirDuckTime", math.Clamp(
+		ply.CLHR_AirDuckTime = math.Clamp(
 			crt + 0.5, (ply.CLHR_AirDuckTime or 0) + 0.5, crt + 2
-		))
+		)
 	end
 
-	local wanthit = CLHR.GetVar(ply, "clhr_ClientWantsHit")
+	local wanthit = ply.CLHR_ClientWantsHit
 
-	CLHR.SetVar(ply, "clhr_ClientWantsHit", nil)
+	ply.CLHR_ClientWantsHit = nil
 
-	local hit, lagcomp
+	local hit, lagcomped
 
 	while wanthit do
 		local whit = wanthit
@@ -1171,10 +1028,14 @@ function CLHR.SetupMove(ply, mv)
 			goto cont
 		end
 
-		local lc, h = validate(ply, whit, lagcomp)
+		if lagcomped then
+			whit.lagcomped_in_validate = true
+		end
 
-		if lc then
-			lagcomp = true
+		local h = validate(ply, whit)
+
+		if whit.lagcomped_in_validate then
+			lagcomped = true
 		end
 
 		if h then
@@ -1185,8 +1046,8 @@ function CLHR.SetupMove(ply, mv)
 		::cont::
 	end
 
-	if hit or lagcomp then
-		return dohits(ply, hit, lagcomp)
+	if hit or lagcomped then
+		return dohits(ply, hit, lagcomped)
 	end
 end
 
@@ -1281,6 +1142,6 @@ hook.Add("TTTPlayerRadioCommand", "CLHR_TTTPlayerRadioCommand", function(ply, ms
 	local gtime = gesturetimes[msg]
 
 	if gtime then
-		CLHR.SetVar(ply, "clhr_TTTRadioGestureTime", CurTime() + gtime)
+		ply.CLHR_TTTRadioGestureTime = CurTime() + gtime
 	end
 end)

@@ -318,6 +318,14 @@ local function validate(ply, whit)
 
 		mins, maxs = phys:GetAABB()
 
+		if not (mins and maxs) then
+			if clhr_printshots:GetBool() then
+				printshot("Fail: PhysObj "..hbox.." AABB not available", ply, vic, info)
+			end
+
+			return
+		end
+
 		vec = vec or pc:TraceBox(
 			vector_origin, angle_zero, whit.norm * (
 				1 + sqrt(max(mins:LengthSqr(), maxs:LengthSqr()))

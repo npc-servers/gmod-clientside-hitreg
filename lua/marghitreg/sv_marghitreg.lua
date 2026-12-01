@@ -231,6 +231,11 @@ local function validate(ply, whit)
 		whit.lagcomped_in_validate = true
 	end
 
+	local start = shotinfo.trace.StartPos
+	local dir = shotinfo.trace.Normal
+
+	local not_supertol = not clhr_supertolerant:GetBool()
+
 	if not_supertol and not ply:TestPVS(vic) then
 		if clhr_printshots:GetBool() then
 			printshot("Fail: Victim is not in PVS", ply, vic, info)
@@ -238,11 +243,6 @@ local function validate(ply, whit)
 
 		return
 	end
-
-	local start = shotinfo.trace.StartPos
-	local dir = shotinfo.trace.Normal
-
-	local not_supertol = not clhr_supertolerant:GetBool()
 
 	if not_supertol then
 		local wspos = vic:WorldSpaceCenter()

@@ -592,9 +592,7 @@ local function validate(ply, whit)
 	end
 
 	shotinfo.dmginfo.SetDamagePosition = trace.HitPos
-
-	shotinfo.newtrace = trace
-
+	shotinfo.newtrace = table.Copy(trace)
 	shotinfo.info = info
 
 	if not info.lasthit then

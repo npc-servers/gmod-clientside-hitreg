@@ -25,7 +25,7 @@ local clhr_printshots = CreateConVar(
 )
 local clhr_subtick = GetConVar("clhr_subtick")
 
-util.AddNetworkString("CLHR")
+util.AddNetworkString("cl_hr")
 
 local CLHR = CLHR
 
@@ -155,9 +155,10 @@ local tracedata = {
 
 local function validate(ply, whit)
 	local info, vic = whit.info, whit.vic
+	local printShots = clhr_printshots:GetBool()
 
 	if not IsValid(vic) then
-		if clhr_printshots:GetBool() then
+		if printShots then
 			printshot("Fail: Invalid victim", ply, vic, info)
 		end
 
@@ -167,7 +168,7 @@ local function validate(ply, whit)
 	local shotinfo = whit.shotinfo
 
 	if vic == shotinfo.origvic then
-		if clhr_printshots:GetBool() and clhr_printshots:GetInt() == 2 then
+		if printShots and clhr_printshots:GetInt() == 2 then
 			printshot("Fail: Already hit victim", ply, vic, info)
 		end
 
@@ -180,7 +181,7 @@ local function validate(ply, whit)
 		or bit.band(vic:GetSolidFlags(), FSOLID_NOT_SOLID) ~= 0
 		or isfrozenphys(vic)
 	then
-		if clhr_printshots:GetBool() then
+		if printShots then
 			printshot("Fail: Bad victim", ply, vic, info)
 		end
 
@@ -188,7 +189,7 @@ local function validate(ply, whit)
 	end
 
 	if isdead(vic) then
-		if clhr_printshots:GetBool() then
+		if printShots then
 			printshot("Fail: Dead victim", ply, vic, info)
 		end
 
@@ -196,7 +197,7 @@ local function validate(ply, whit)
 	end
 
 	if not IsValid(shotinfo.dmginfo.SetInflictor) then
-		if clhr_printshots:GetBool() then
+		if printShots then
 			printshot("Fail: Invalid weapon", ply, vic, info)
 		end
 
@@ -206,7 +207,7 @@ local function validate(ply, whit)
 	local set = vic:GetHitboxSet()
 
 	if not set then
-		if clhr_printshots:GetBool() then
+		if printShots then
 			printshot("Fail: Victim has no hitbox set", ply, vic, info)
 		end
 
@@ -216,7 +217,7 @@ local function validate(ply, whit)
 	local hcount = vic:GetHitBoxCount(set)
 
 	if not hcount or hcount == 0 then
-		if clhr_printshots:GetBool() then
+		if printShots then
 			printshot("Fail: Victim has no hitboxes", ply, vic, info)
 		end
 
@@ -237,7 +238,7 @@ local function validate(ply, whit)
 	local not_supertol = not clhr_supertolerant:GetBool()
 
 	if not_supertol and not ply:TestPVS(vic) then
-		if clhr_printshots:GetBool() then
+		if printShots then
 			printshot("Fail: Victim is not in PVS", ply, vic, info)
 		end
 
@@ -252,7 +253,7 @@ local function validate(ply, whit)
 			targetdir:Normalize()
 
 			if dir:Dot(targetdir) < 0.5 then
-				if clhr_printshots:GetBool() then
+				if printShots then
 					printshot("Fail: Victim is behind startpos", ply, vic, info)
 				end
 
@@ -276,7 +277,7 @@ local function validate(ply, whit)
 			bone = vic:TranslatePhysBoneToBone(hbox)
 
 			if not bone or bone == -1 then
-				if clhr_printshots:GetBool() then
+				if printShots then
 					printshot("Fail: PhysObj "..hbox.." out of range", ply, vic, info)
 				end
 
@@ -289,7 +290,7 @@ local function validate(ply, whit)
 		phys = rag and vic:GetPhysicsObjectNum(hbox) or vic:GetPhysicsObject()
 
 		if not IsValid(phys) then
-			if clhr_printshots:GetBool() then
+			if printShots then
 				printshot("Fail: Invalid PhysObj", ply, vic, info)
 			end
 
@@ -297,7 +298,7 @@ local function validate(ply, whit)
 		end
 
 		if bit.band(phys:GetContents(), MASK_SHOT) == 0 then
-			if clhr_printshots:GetBool() then
+			if printShots then
 				printshot("Fail: Hitbox "..hbox.." is non-solid", ply, vic, info)
 			end
 
@@ -307,7 +308,7 @@ local function validate(ply, whit)
 		local pc = CLHR.GetPhysCollides(vic:GetModel(), rag and hbox + 1 or nil)
 
 		if not pc then
-			if clhr_printshots:GetBool() then
+			if printShots then
 				printshot("Fail: Invalid PhysCollides", ply, vic, info)
 			end
 
@@ -319,7 +320,7 @@ local function validate(ply, whit)
 		mins, maxs = phys:GetAABB()
 
 		if not (mins and maxs) then
-			if clhr_printshots:GetBool() then
+			if printShots then
 				printshot("Fail: PhysObj "..hbox.." AABB not available", ply, vic, info)
 			end
 
@@ -335,7 +336,7 @@ local function validate(ply, whit)
 		bone = vic:GetHitBoxBone(hbox, set)
 
 		if not bone then
-			if clhr_printshots:GetBool() then
+			if printShots then
 				printshot("Fail: Hitbox "..hbox.." out of range", ply, vic, info)
 			end
 
@@ -343,7 +344,7 @@ local function validate(ply, whit)
 		end
 
 		if bit.band(vic:GetBoneContents(bone), MASK_SHOT) == 0 then
-			if clhr_printshots:GetBool() then
+			if printShots then
 				printshot("Fail: Hitbox "..hbox.." is non-solid", ply, vic, info)
 			end
 
@@ -353,7 +354,7 @@ local function validate(ply, whit)
 		mins, maxs = vic:GetHitBoxBounds(hbox, set)
 
 		if not (mins and maxs) then
-			if clhr_printshots:GetBool() then
+			if printShots then
 				printshot("Fail: Hitbox "..hbox.." bounds not available", ply, vic, info)
 			end
 
@@ -363,7 +364,7 @@ local function validate(ply, whit)
 		bpos, bang = vic:GetBonePosition(bone)
 
 		if not (bpos and bang) then
-			if clhr_printshots:GetBool() then
+			if printShots then
 				printshot("Fail: Hitbox "..hbox.." position not available", ply, vic, info)
 			end
 
@@ -381,7 +382,7 @@ local function validate(ply, whit)
 	end
 
 	if not vec then
-		if clhr_printshots:GetBool() then
+		if printShots then
 			printshot("Fail: Hitpos unreproducible", ply, vic, info)
 		end
 
@@ -439,7 +440,7 @@ local function validate(ply, whit)
 
 	if not_supertol then
 		if start:DistToSqr(hitpos) > info.distsqr then
-			if clhr_printshots:GetBool() then
+			if printShots then
 				printshot((
 					"Fail: Hitpos too far %s > %s"
 				):format(
@@ -477,7 +478,7 @@ local function validate(ply, whit)
 		)
 
 		if not planehit then
-			if clhr_printshots:GetBool() then
+			if printShots then
 				printshot("Fail: Hitpos is behind startpos", ply, vic, info)
 			end
 
@@ -500,7 +501,7 @@ local function validate(ply, whit)
 			) + TICKRATE * max(0.1, lerp))
 
 			if distsqr > tol * tol then
-				if clhr_printshots:GetBool() then
+				if printShots then
 					printshot((
 						"Fail: Exceeded tolerance check %s > %s"
 					):format(
@@ -573,7 +574,7 @@ local function validate(ply, whit)
 		))
 --]]
 
-		if clhr_printshots:GetBool() then
+		if printShots then
 			local e = trace.Entity
 			printshot(
 				start:DistToSqr(trace.HitPos) > start:DistToSqr(hitpos) and "Fail: Trace missed"
@@ -603,7 +604,7 @@ local function validate(ply, whit)
 		info.lasthit[vic] = shotinfo
 	end
 
-	if clhr_printshots:GetBool() then
+	if printShots then
 		printshot(distsqr and (
 			"Success! %s < %s"
 		):format(
@@ -804,7 +805,7 @@ hook.Add("PlayerPostThink", "CLHR_PlayerPostThink", function(ply)
 	end
 end)
 
-net.Receive("CLHR", function(_, ply)
+net.Receive("cl_hr", function(_, ply)
 	local cmd = net.ReadUInt(31)
 
 	local info = ply.CLHR_LastBulletInfo

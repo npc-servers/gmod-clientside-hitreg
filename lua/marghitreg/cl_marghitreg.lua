@@ -3,7 +3,7 @@ local CLHR = CLHR
 local clhr_subtick = GetConVar("clhr_subtick")
 
 local function send2server(msg)
-	net.Start("CLHR", true)
+	net.Start("cl_hr", true)
 
 	net.WriteUInt(msg.cmd, 31)
 
